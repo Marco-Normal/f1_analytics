@@ -1,4 +1,4 @@
-use crate::requests::{RaceControlEvent, SessionFull};
+use crate::requests::{RaceControlEvent, SessionFull, MeetingFull};
 use sqlx::{
     PgPool, Postgres,
     error::BoxDynError,
@@ -80,7 +80,7 @@ pub async fn insert_session(
     .await
 }
 
-pub async fn insert_meeting(
+pub async fn insert_meeting_from_session(
     pool: &PgPool,
     meeting: &SessionFull,
 ) -> Result<PgQueryResult, sqlx::Error> {
@@ -92,6 +92,25 @@ pub async fn insert_meeting(
         ",
         meeting.meeting_key,
         meeting.session_name,
+        meeting.year,
+        meeting.country_name,
+    )
+    .execute(pool)
+    .await
+}
+
+pub async fn insert_meeting(
+    pool: &PgPool,
+    meeting: &MeetingFull,
+) -> Result<PgQueryResult, sqlx::Error> {
+    sqlx::query!(
+        "
+        INSERT INTO meetings (meeting_key, name, year, country)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (meeting_key) DO NOTHING
+        ",
+        meeting.meeting_key,
+        meeting.meeting_name,
         meeting.year,
         meeting.country_name,
     )
@@ -115,7 +134,7 @@ pub async fn populate_session(
 
     let mut summary = PopulateSummary::default();
 
-    insert_meeting(pool, first).await?;
+    insert_meeting_from_session(pool, first).await?;
     summary.meetings_inserted += 1;
 
     for session in sessions.iter().filter(|s| s.session_key.is_some()) {
@@ -187,18 +206,27 @@ pub async fn populate_all_meetings(
     pool: &PgPool,
     year: i32,
 ) -> Result<PopulateSummary, BoxDynError> {
-    const URL: &str = "https://api.openf1.org/v1/sessions";
-    let sessions: Vec<SessionFull> =
+    const URL: &str = "https://api.openf1.org/v1/meetings";
+    let meetings: Vec<MeetingFull> =
         reqwest::get(format!("{URL}?year={year}")).await?.json().await?;
 
-    // Deduplicate by meeting_key
-    let meeting_keys: std::collections::HashSet<i32> =
-        sessions.iter().map(|s| s.meeting_key).collect();
-
     let mut summary = PopulateSummary::default();
-    for meeting_key in meeting_keys {
-        let result = populate_meeting(pool, meeting_key).await?;
-        summary += result;
+    for meeting in &meetings {
+        insert_meeting(pool, meeting).await?;
+        summary.meetings_inserted += 1;
+
+        // Fetch all sessions for this meeting
+        let sessions: Vec<SessionFull> =
+            reqwest::get(format!("https://api.openf1.org/v1/sessions?meeting_key={}", meeting.meeting_key))
+                .await?
+                .json()
+                .await?;
+
+        for session in sessions.iter().filter(|s| s.session_key.is_some()) {
+            insert_session(pool, session).await?;
+            summary.sessions_inserted += 1;
+        }
+
         sleep(Duration::from_millis(500)).await; // rate limit
     }
     Ok(summary)

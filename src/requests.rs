@@ -33,3 +33,19 @@ pub struct SessionFull {
     pub session_type: String,
     pub year: i32,
 }
+
+#[derive(Deserialize, Debug)]
+pub struct MeetingFull {
+    pub meeting_key: i32,
+    pub meeting_name: String,
+    pub location: String,
+    pub country_key: i16,
+    pub country_code: String,
+    pub country_name: String,
+    pub circuit_key: i32,
+    pub circuit_short_name: String,
+    pub gmt_offset: String,
+    pub date_start: DateTime<chrono::Utc>,
+    pub date_end: DateTime<chrono::Utc>,
+    pub year: i32,
+}
